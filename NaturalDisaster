@@ -1,0 +1,696 @@
+-- Load the Rayfield UI Library
+local Rayfield = loadstring(game:HttpGet('https://sirius.menu/rayfield'))()
+
+-- Create the Main Window
+local Window = Rayfield:CreateWindow({
+   Name = "🌪️ NDS Predictor Hub",
+   LoadingTitle = "Loading Hub...",
+   LoadingSubtitle = "Natural Disaster Survival",
+   ConfigurationSaving = { Enabled = false },
+   Discord = { Enabled = false },
+   KeySystem = false
+})
+
+-- Create a Tab
+local MainTab = Window:CreateTab("Main Features", 4483362458) 
+
+-- Variables & Services
+local Players = game:GetService("Players")
+local LocalPlayer = Players.LocalPlayer
+local TextChatService = game:GetService("TextChatService")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local RunService = game:GetService("RunService")
+local UserInputService = game:GetService("UserInputService")
+local LocalizationService = game:GetService("LocalizationService")
+
+local predictEnabled = false
+local autoChatEnabled = false
+local detectedDisasters = {}
+
+-- ==========================================
+-- STRONGER ANTI-CHEAT & FALL DAMAGE BYPASS
+-- ==========================================
+-- NDS kills you based on velocity impact. We must DESTROY the script, not just disable it.
+local function obliterateAntiCheat(char)
+    if not char then return end
+    
+    local function checkAndDestroy(obj)
+        if obj:IsA("LocalScript") or obj:IsA("Script") then
+            local name = obj.Name:lower()
+            if name:find("fall") or name:find("damage") or name:find("anti") or name:find("cheat") or name:find("kill") then
+                pcall(function() 
+                    obj.Disabled = true
+                    obj:Destroy() -- Erase it completely from the game
+                end)
+            end
+        end
+    end
+
+    -- Check existing scripts
+    for _, v in pairs(char:GetDescendants()) do
+        checkAndDestroy(v)
+    end
+
+    -- Listen for any new scripts added (Bulletproof Bypass)
+    char.DescendantAdded:Connect(checkAndDestroy)
+end
+
+LocalPlayer.CharacterAdded:Connect(obliterateAntiCheat)
+if LocalPlayer.Character then obliterateAntiCheat(LocalPlayer.Character) end
+
+-- ==========================================
+-- GOD MODE
+-- ==========================================
+local GodModeEnabled = false
+
+RunService.RenderStepped:Connect(function()
+    if LocalPlayer.Character then
+        local hum = LocalPlayer.Character:FindFirstChild("Humanoid")
+        if hum then
+            -- God Mode (Loop Heal + Bypass ensures invincibility)
+            if GodModeEnabled and hum.Health > 0 and hum.Health < hum.MaxHealth then
+                hum.Health = hum.MaxHealth
+            end
+        end
+    end
+end)
+
+-- ==========================================
+-- HEADSIT FEATURE (INFINITE YIELD STYLE)
+-- ==========================================
+local selectedHeadsitPlayer = nil
+local headsitConnection = nil
+
+local function stopHeadsit()
+    if headsitConnection then 
+        headsitConnection:Disconnect() 
+        headsitConnection = nil 
+    end
+    if LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("Humanoid") then
+        LocalPlayer.Character.Humanoid.PlatformStand = false
+        -- Restore collisions
+        for _, v in pairs(LocalPlayer.Character:GetDescendants()) do
+            if v:IsA("BasePart") then v.CanCollide = true end
+        end
+    end
+end
+
+local function startHeadsit(targetName)
+    stopHeadsit()
+    local targetPlayer = Players:FindFirstChild(targetName)
+    if not targetPlayer then 
+        Rayfield:Notify({ Title = "Error", Content = "Player not found!", Duration = 3, Image = 4483362458 })
+        return 
+    end
+    
+    Rayfield:Notify({ Title = "Headsit", Content = "Sitting on " .. targetPlayer.Name .. "'s head.", Duration = 3, Image = 4483362458 })
+    
+    headsitConnection = RunService.Heartbeat:Connect(function()
+        local char = LocalPlayer.Character
+        local tChar = targetPlayer.Character
+        
+        if char and tChar and char:FindFirstChild("HumanoidRootPart") and tChar:FindFirstChild("Head") then
+            local hrp = char.HumanoidRootPart
+            local hum = char:FindFirstChild("Humanoid")
+            
+            if hum then hum.PlatformStand = true end
+            
+            -- Disable collisions so we don't fling the player we sit on
+            for _, v in pairs(char:GetDescendants()) do
+                if v:IsA("BasePart") then v.CanCollide = false end
+            end
+            
+            -- Teleport slightly above their head
+            hrp.Velocity = Vector3.new(0, 0, 0)
+            hrp.CFrame = tChar.Head.CFrame * CFrame.new(0, 1.5, 0)
+        else
+            stopHeadsit() -- Stop if they die or leave
+        end
+    end)
+end
+
+-- ==========================================
+-- GLOBAL CHAT SENDER
+-- ==========================================
+local function sendChatMessage(message)
+    task.spawn(function()
+        pcall(function()
+            if TextChatService.ChatVersion == Enum.ChatVersion.TextChatService then
+                local textChannels = TextChatService:WaitForChild("TextChannels", 5)
+                if textChannels then
+                    local rbxGeneral = textChannels:WaitForChild("RBXGeneral", 5)
+                    if rbxGeneral then rbxGeneral:SendAsync(message) end
+                end
+            else
+                local chatEvents = ReplicatedStorage:WaitForChild("DefaultChatSystemChatEvents", 5)
+                if chatEvents then
+                    local sayMessageRequest = chatEvents:WaitForChild("SayMessageRequest", 5)
+                    if sayMessageRequest then sayMessageRequest:FireServer(message, "All") end
+                end
+            end
+        end)
+    end)
+end
+
+-- ==========================================
+-- UI SETUP
+-- ==========================================
+local StatusLabel = MainTab:CreateLabel("Status: Waiting for next round...")
+
+MainTab:CreateSection("Prediction Settings")
+local PredictToggle = MainTab:CreateToggle({ Name = "Enable Auto-Predictor Notifications", CurrentValue = false, Flag = "PredictToggle", Callback = function(Value) predictEnabled = Value end })
+local AutoChatToggle = MainTab:CreateToggle({ Name = "Auto-Warn Players in Chat", CurrentValue = false, Flag = "AutoChat", Callback = function(Value) autoChatEnabled = Value end })
+
+MainTab:CreateSection("God Mode & Bypasses")
+
+local GodModeToggle = MainTab:CreateToggle({
+   Name = "🛡️ Enable God Mode (Bypass & Auto-Heal)",
+   CurrentValue = false,
+   Flag = "GodModeToggle", 
+   Callback = function(Value)
+        GodModeEnabled = Value
+        if Value then
+            Rayfield:Notify({ Title = "God Mode Enabled", Content = "Anti-Cheat bypassed. Auto-Healing activated.", Duration = 4, Image = 4483362458 })
+        end
+   end,
+})
+
+MainTab:CreateSection("Player Actions (Headsit)")
+
+local playerNames = {}
+for _, p in pairs(Players:GetPlayers()) do 
+    if p ~= LocalPlayer then table.insert(playerNames, p.Name) end 
+end
+
+local HeadsitDropdown = MainTab:CreateDropdown({
+    Name = "Select Player to Headsit",
+    Options = playerNames,
+    CurrentOption = playerNames[1] or "",
+    MultipleOptions = false,
+    Flag = "HeadsitDropdown",
+    Callback = function(Options)
+        selectedHeadsitPlayer = Options[1]
+    end,
+})
+
+Players.PlayerAdded:Connect(function(p)
+    if p ~= LocalPlayer then
+        table.insert(playerNames, p.Name)
+        HeadsitDropdown:Refresh(playerNames)
+    end
+end)
+Players.PlayerRemoving:Connect(function(p)
+    for i, name in ipairs(playerNames) do
+        if name == p.Name then table.remove(playerNames, i) break end
+    end
+    HeadsitDropdown:Refresh(playerNames)
+end)
+
+local StartHeadsitBtn = MainTab:CreateButton({
+   Name = "Start Headsit",
+   Callback = function()
+        if selectedHeadsitPlayer then
+            startHeadsit(selectedHeadsitPlayer)
+        else
+            Rayfield:Notify({ Title = "Error", Content = "Select a player first!", Duration = 3, Image = 4483362458 })
+        end
+   end,
+})
+
+local StopHeadsitBtn = MainTab:CreateButton({
+   Name = "Stop Headsit",
+   Callback = function()
+        stopHeadsit()
+        Rayfield:Notify({ Title = "Headsit", Content = "Stopped sitting on player.", Duration = 3, Image = 4483362458 })
+   end,
+})
+
+MainTab:CreateSection("Survival & Teleports")
+local TPToSafeZoneBtn = MainTab:CreateButton({
+   Name = "Manual Teleport to Safe Bunker (Sky)",
+   Callback = function()
+        if LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart") then
+            local folder = workspace:FindFirstChild("NDSSafeBunker")
+            if not folder then
+                folder = Instance.new("Folder")
+                folder.Name = "NDSSafeBunker"
+                folder.Parent = workspace
+                local floor = Instance.new("Part")
+                floor.Name = "Floor"
+                floor.Size = Vector3.new(50, 1, 50)
+                floor.Position = Vector3.new(-100, 500, -100)
+                floor.Anchored = true
+                floor.Transparency = 0.5
+                floor.BrickColor = BrickColor.new("Bright green")
+                floor.Parent = folder
+            end
+            local floor = folder:FindFirstChild("Floor")
+            LocalPlayer.Character.HumanoidRootPart.CFrame = floor.CFrame + Vector3.new(0, 5, 0)
+        end
+   end,
+})
+
+local TPToLobbyBtn = MainTab:CreateButton({
+   Name = "Teleport to Lobby Tower",
+   Callback = function()
+        if LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart") then
+            local spawnLoc = workspace:FindFirstChild("SpawnLocation")
+            if spawnLoc then
+                LocalPlayer.Character.HumanoidRootPart.CFrame = spawnLoc.CFrame + Vector3.new(0, 10, 0)
+            else
+                LocalPlayer.Character.HumanoidRootPart.CFrame = CFrame.new(-284, 180, 332)
+            end
+        end
+   end,
+})
+
+-- ==========================================
+-- PREDICTOR LOGIC & HOOKS
+-- ==========================================
+local function notifyDisaster(disasterName)
+    if table.find(detectedDisasters, disasterName) then return end
+    table.insert(detectedDisasters, disasterName)
+    
+    StatusLabel:Set("Current Disaster(s): " .. table.concat(detectedDisasters, ", "))
+    
+    if predictEnabled then Rayfield:Notify({ Title = "⚠️ Disaster Predicted!", Content = disasterName .. " has started!", Duration = 8, Image = 4483362458 }) end
+    if autoChatEnabled then sendChatMessage("⚠️ The next disaster is: " .. disasterName .. "! ⚠️") end
+end
+
+local function hookCharacter(character)
+    character.ChildAdded:Connect(function(child)
+        if child.Name == "SurvivalTag" and child:IsA("StringValue") then
+            task.wait(0.1) notifyDisaster(child.Value)
+        end
+    end)
+    
+    local hum = character:WaitForChild("Humanoid", 5)
+    if hum then
+        hum.Died:Connect(function()
+            if LocalPlayer.Character == character then
+                detectedDisasters = {}
+                StatusLabel:Set("Status: Waiting for next round...")
+                stopHeadsit() -- Stop headsitting if we die
+            end
+        end)
+    end
+end
+
+for _, p in pairs(Players:GetPlayers()) do
+    if p.Character then hookCharacter(p.Character) end
+    p.CharacterAdded:Connect(hookCharacter)
+end
+Players.PlayerAdded:Connect(function(p) p.CharacterAdded:Connect(hookCharacter) end)
+
+
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local StarterGui = game:GetService("StarterGui")
+
+local player = Players.LocalPlayer
+
+local character = nil
+local humanoid = nil
+local animator = nil
+local humanoidRootPart = nil
+
+local currentPackIndex = 1
+local currentPackName = "Normal"
+local currentTrackName = nil
+local customMode = false
+local loadedTracks = {}
+
+local packOrder = {
+	"Normal",
+	"Ninja",
+	"Robot",
+	"Zombie",
+	"Stylish",
+	"Cartoony",
+	"Levitation"
+}
+
+local animationPacks = {
+	Normal = {},
+
+	Ninja = {
+		Idle1 = "rbxassetid://656117400",
+		Idle2 = "rbxassetid://656118341",
+		Walk = "rbxassetid://656121766",
+		Run = "rbxassetid://656118852",
+		Jump = "rbxassetid://656117878",
+		Fall = "rbxassetid://656115606",
+		Climb = "rbxassetid://656114359",
+		Swim = "rbxassetid://656119721",
+		SwimIdle = "rbxassetid://656121397"
+	},
+
+	Robot = {
+		Idle1 = "rbxassetid://616088211",
+		Idle2 = "rbxassetid://616089559",
+		Walk = "rbxassetid://616095330",
+		Run = "rbxassetid://616091570",
+		Jump = "rbxassetid://616090535",
+		Fall = "rbxassetid://616087089",
+		Climb = "rbxassetid://616086039",
+		Swim = "rbxassetid://616092998",
+		SwimIdle = "rbxassetid://616094091"
+	},
+
+	Zombie = {
+		Idle1 = "rbxassetid://616158929",
+		Idle2 = "rbxassetid://616160636",
+		Walk = "rbxassetid://616168032",
+		Run = "rbxassetid://616163682",
+		Jump = "rbxassetid://616161997",
+		Fall = "rbxassetid://616157476",
+		Climb = "rbxassetid://616156119",
+		Swim = "rbxassetid://616165109",
+		SwimIdle = "rbxassetid://616166655"
+	},
+
+	Stylish = {
+		Idle1 = "rbxassetid://616136790",
+		Idle2 = "rbxassetid://616138447",
+		Walk = "rbxassetid://616146177",
+		Run = "rbxassetid://616140816",
+		Jump = "rbxassetid://616139451",
+		Fall = "rbxassetid://616134815",
+		Climb = "rbxassetid://616133594",
+		Swim = "rbxassetid://616143378",
+		SwimIdle = "rbxassetid://616144772"
+	},
+
+	Cartoony = {
+		Idle1 = "rbxassetid://742637544",
+		Idle2 = "rbxassetid://742638445",
+		Walk = "rbxassetid://742640026",
+		Run = "rbxassetid://742638842",
+		Jump = "rbxassetid://742637942",
+		Fall = "rbxassetid://742637151",
+		Climb = "rbxassetid://742636889",
+		Swim = "rbxassetid://742639220",
+		SwimIdle = "rbxassetid://742639812"
+	},
+
+	Levitation = {
+		Idle1 = "rbxassetid://616006778",
+		Idle2 = "rbxassetid://616008087",
+		Walk = "rbxassetid://616013216",
+		Run = "rbxassetid://616010382",
+		Jump = "rbxassetid://616008936",
+		Fall = "rbxassetid://616005863",
+		Climb = "rbxassetid://616003713",
+		Swim = "rbxassetid://616011509",
+		SwimIdle = "rbxassetid://616012453"
+	}
+}
+
+local function notify(text)
+	pcall(function()
+		StarterGui:SetCore("SendNotification", {
+			Title = "DennisIsMe Animation Pack",
+			Text = text,
+			Duration = 2
+		})
+	end)
+end
+
+local function refreshCharacter()
+	character = player.Character
+	if not character then
+		return false
+	end
+
+	humanoid = character:FindFirstChildOfClass("Humanoid")
+	humanoidRootPart = character:FindFirstChild("HumanoidRootPart")
+
+	if not humanoid then
+		return false
+	end
+
+	animator = humanoid:FindFirstChildOfClass("Animator")
+
+	if not animator then
+		animator = Instance.new("Animator")
+		animator.Parent = humanoid
+	end
+
+	return true
+end
+
+local function setAnimateEnabled(enabled)
+	if not character then return end
+
+	local animate = character:FindFirstChild("Animate")
+	if animate then
+		pcall(function()
+			animate.Disabled = not enabled
+		end)
+	end
+end
+
+local function stopAllTracks()
+	for _, track in pairs(loadedTracks) do
+		pcall(function()
+			track:Stop(0.15)
+			track:Destroy()
+		end)
+	end
+
+	loadedTracks = {}
+	currentTrackName = nil
+end
+
+local function stopOtherTracks(keepName)
+	for name, track in pairs(loadedTracks) do
+		if name ~= keepName then
+			pcall(function()
+				if track.IsPlaying then
+					track:Stop(0.15)
+				end
+			end)
+		end
+	end
+end
+
+local function loadTrack(name, animationId, priority, looped)
+	if not animator or not animationId then
+		return nil
+	end
+
+	local animation = Instance.new("Animation")
+	animation.AnimationId = animationId
+
+	local success, track = pcall(function()
+		return animator:LoadAnimation(animation)
+	end)
+
+	animation:Destroy()
+
+	if success and track then
+		track.Priority = priority
+		track.Looped = looped
+		return track
+	end
+
+	return nil
+end
+
+local function loadCustomPack(packName)
+	if not refreshCharacter() then
+		return false
+	end
+
+	local pack = animationPacks[packName]
+	if not pack then
+		return false
+	end
+
+	stopAllTracks()
+
+	loadedTracks.Idle1 = loadTrack("Idle1", pack.Idle1, Enum.AnimationPriority.Idle, true)
+	loadedTracks.Idle2 = loadTrack("Idle2", pack.Idle2, Enum.AnimationPriority.Idle, true)
+	loadedTracks.Walk = loadTrack("Walk", pack.Walk, Enum.AnimationPriority.Movement, true)
+	loadedTracks.Run = loadTrack("Run", pack.Run, Enum.AnimationPriority.Movement, true)
+	loadedTracks.Jump = loadTrack("Jump", pack.Jump, Enum.AnimationPriority.Action, false)
+	loadedTracks.Fall = loadTrack("Fall", pack.Fall, Enum.AnimationPriority.Movement, true)
+	loadedTracks.Climb = loadTrack("Climb", pack.Climb, Enum.AnimationPriority.Movement, true)
+	loadedTracks.Swim = loadTrack("Swim", pack.Swim, Enum.AnimationPriority.Movement, true)
+	loadedTracks.SwimIdle = loadTrack("SwimIdle", pack.SwimIdle, Enum.AnimationPriority.Movement, true)
+
+	customMode = true
+	setAnimateEnabled(false)
+
+	humanoid.Sit = false
+	humanoid.PlatformStand = false
+	humanoid.AutoRotate = true
+
+	return true
+end
+
+local function playTrack(name, speed)
+	if not customMode then
+		return
+	end
+
+	local track = loadedTracks[name]
+	if not track then
+		return
+	end
+
+	if currentTrackName == name and track.IsPlaying then
+		pcall(function()
+			track:AdjustSpeed(speed or 1)
+		end)
+		return
+	end
+
+	stopOtherTracks(name)
+
+	pcall(function()
+		track:Play(0.15)
+		track:AdjustSpeed(speed or 1)
+	end)
+
+	currentTrackName = name
+end
+
+local function restoreNormal()
+	refreshCharacter()
+
+	customMode = false
+	stopAllTracks()
+	setAnimateEnabled(true)
+
+	if humanoid then
+		humanoid.Sit = false
+		humanoid.PlatformStand = false
+		humanoid.AutoRotate = true
+	end
+end
+
+local function setPack(packName)
+	if not animationPacks[packName] then
+		return false
+	end
+
+	for i, name in ipairs(packOrder) do
+		if name == packName then
+			currentPackIndex = i
+			break
+		end
+	end
+
+	currentPackName = packName
+
+	if packName == "Normal" then
+		restoreNormal()
+	else
+		local loaded = loadCustomPack(packName)
+
+		if not loaded then
+			notify("Failed to load: " .. packName)
+			return false
+		end
+
+		if humanoid and humanoid.RigType ~= Enum.HumanoidRigType.R15 then
+			notify("R15 avatar recommended")
+		end
+	end
+
+	notify("Animation Pack: " .. packName)
+	return true
+end
+
+local function nextPack()
+	currentPackIndex += 1
+
+	if currentPackIndex > #packOrder then
+		currentPackIndex = 1
+	end
+
+	return setPack(packOrder[currentPackIndex])
+end
+
+local function getHorizontalSpeed()
+	if not humanoidRootPart then
+		return 0
+	end
+
+	local velocity = humanoidRootPart.AssemblyLinearVelocity
+	return Vector3.new(velocity.X, 0, velocity.Z).Magnitude
+end
+
+RunService.RenderStepped:Connect(function()
+	if not customMode then
+		return
+	end
+
+	if not character or not character.Parent or not humanoid or humanoid.Health <= 0 then
+		return
+	end
+
+	local state = humanoid:GetState()
+	local moveMagnitude = humanoid.MoveDirection.Magnitude
+	local horizontalSpeed = getHorizontalSpeed()
+
+	if humanoid.Sit or humanoid.PlatformStand then
+		return
+	end
+
+	if state == Enum.HumanoidStateType.Jumping then
+		playTrack("Jump", 1)
+	elseif state == Enum.HumanoidStateType.Freefall or state == Enum.HumanoidStateType.FallingDown then
+		playTrack("Fall", 1)
+	elseif state == Enum.HumanoidStateType.Climbing then
+		playTrack("Climb", math.clamp(math.abs(humanoidRootPart.AssemblyLinearVelocity.Y) / 8, 0.7, 1.6))
+	elseif state == Enum.HumanoidStateType.Swimming then
+		if moveMagnitude > 0.1 then
+			playTrack("Swim", 1)
+		else
+			playTrack("SwimIdle", 1)
+		end
+	else
+		if moveMagnitude > 0.1 or horizontalSpeed > 1 then
+			if horizontalSpeed >= 17 then
+				playTrack("Run", math.clamp(horizontalSpeed / 16, 0.8, 1.8))
+			else
+				playTrack("Walk", math.clamp(horizontalSpeed / 10, 0.8, 1.4))
+			end
+		else
+			playTrack("Idle1", 1)
+		end
+	end
+end)
+
+player.CharacterAdded:Connect(function()
+	task.wait(1)
+
+	refreshCharacter()
+
+	if currentPackName ~= "Normal" then
+		setPack(currentPackName)
+	else
+		restoreNormal()
+	end
+end)
+
+refreshCharacter()
+
+_G.DennisAnimationPack = {
+	SetPack = setPack,
+	NextPack = nextPack,
+	Normal = function()
+		return setPack("Normal")
+	end,
+	GetPack = function()
+		return currentPackName
+	end,
+	GetPacks = function()
+		return packOrder
+	end,
+	Stop = restoreNormal
+}
+
+notify("Animation engine loaded")
